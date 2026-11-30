@@ -1,0 +1,79 @@
+import axios from "axios"; // 비동기 통신 라이브러리
+// 도커: REACT_APP_API_URL=/api → Nginx가 /api/ 를 Spring으로 프록시
+// 개발(yarn start): 값이 없으면 localhost:8111 로 직접 호출
+export const HM_DOMAIN = process.env.REACT_APP_API_URL || "http://localhost:8111";
+
+// 접속한 주소 기준으로 ws/wss 자동 결정
+const wsScheme = window.location.protocol === "https:" ? "wss" : "ws";
+export const WS_URL =
+  process.env.REACT_APP_WS_URL ||
+  (process.env.REACT_APP_API_URL
+    ? `${wsScheme}://${window.location.host}/ws/chat`
+    : "ws://localhost:8111/ws/chat");
+
+// 토큰을 자동으로 붙이고, 만료되면 재발급 처리하는 axios 인스턴스
+const AxiosInstance = axios.create({ baseURL: HM_DOMAIN });
+
+// 로그아웃 / 재발급 실패 시 저장된 값 정리
+export const clearAuth = () => {
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("refreshToken");
+  localStorage.removeItem("email"); // 화면 표시용 값도 함께 정리
+  localStorage.removeItem("isLogin");
+};
+
+// 1. 요청 인터셉터: 모든 요청에 Access 토큰 자동 첨부
+AxiosInstance.interceptors.request.use((config) => {
+  const token = localStorage.getItem("accessToken");
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+// 동시에 여러 요청이 401을 받아도 재발급은 한 번만
+let reissuePromise = null;
+
+// 2. 응답 인터셉터: 401 -> 재발급 -> 원래 요청 재시도
+AxiosInstance.interceptors.response.use(
+  (res) => res,
+  async (err) => {
+    const original = err.config;
+    const url = original?.url ?? "";
+    // 로그인·재발급 요청 자체의 401은 그대로 실패 처리
+    const isAuthCall =
+      url.includes("/auth/login") ||
+      url.includes("/auth/kakao") ||
+      url.includes("/auth/reissue");
+
+    if (err.response?.status !== 401 || isAuthCall || original._retry) {
+      return Promise.reject(err);
+    }
+
+    original._retry = true; // 무한 재시도 방지
+
+    try {
+      if (!reissuePromise) {
+        const refreshToken = localStorage.getItem("refreshToken");
+        // AxiosInstance가 아니라 axios로 호출 (인터셉터 재진입 방지)
+        reissuePromise = axios
+          .post(`${HM_DOMAIN}/auth/reissue`, { refreshToken })
+          .finally(() => {
+            reissuePromise = null;
+          });
+      }
+      const { data } = await reissuePromise;
+      localStorage.setItem("accessToken", data.accessToken);
+      localStorage.setItem("refreshToken", data.refreshToken); // Rotation: 새 값으로 교체
+      original.headers.Authorization = `Bearer ${data.accessToken}`;
+
+      return AxiosInstance(original); // 원래 요청 재시도
+    } catch (e) {
+      // Refresh 만료 · 재사용 감지 · 강제 만료 → 다시 로그인
+      clearAuth();
+      alert("로그인이 만료되었습니다. 다시 로그인해 주세요.");
+      window.location.href = "/"; // 로그인 페이지
+      return Promise.reject(e);
+    }
+  },
+);
+
+export default AxiosInstance;
