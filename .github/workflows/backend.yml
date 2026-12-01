@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/DDD134-alt/mini-rag-deploy-backend # 이미지 이름은 소문자만
+  IMAGE: ghcr.io/ddd134-alt/mini-rag-deploy-backend # 이미지 이름은 소문자만
 
 jobs:
   test: # ① CI — 테스트 (MySQL 컨테이너를 같이 띄움)

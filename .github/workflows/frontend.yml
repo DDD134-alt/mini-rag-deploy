@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/DDD134-alt/mini-rag-deploy-frontend # 이미지 이름은 소문자만
+  IMAGE: ghcr.io/ddd134-alt/mini-rag-deploy-frontend # 이미지 이름은 소문자만
 
 jobs:
   build-check:

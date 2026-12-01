@@ -25,7 +25,7 @@ mini-rag-deploy/
 # Windows는 clone 전에 한 번 (리눅스 스크립트 줄바꿈 보호)
 git config --global core.autocrlf input
 
-git clone https://github.com/DDD134-alt/mini-rag-deploy.git
+git clone https://github.com/ddd134-alt/mini-rag-deploy.git
 cd mini-rag-deploy
 cp .env.example .env            # 값 채우기 (JWT_SECRET 은 openssl rand -base64 32)
 docker compose up -d --build    # 처음엔 몇 분 걸림
@@ -41,7 +41,7 @@ docker compose ps               # mysql·rag·backend (healthy), frontend Up
 
 ```bash
 cd ~
-git clone https://github.com/DDD134-alt/mini-rag-deploy.git
+git clone https://github.com/ddd134-alt/mini-rag-deploy.git
 cd mini-rag-deploy
 cp .env.example .env && chmod 600 .env    # 서버용 새 비밀값으로
 docker compose up -d --build --wait

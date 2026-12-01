@@ -29,7 +29,7 @@ services:
       start_period: 60s
 
   rag:
-    image: ${RAG_IMAGE:-ghcr.io/DDD134-alt/mini-rag-deploy-rag:release}
+    image: ${RAG_IMAGE:-ghcr.io/ddd134-alt/mini-rag-deploy-rag:release}
     restart: unless-stopped
     environment:
       SERVICE_TOKEN: ${SERVICE_TOKEN:?.env에 SERVICE_TOKEN을 넣으세요}
@@ -51,7 +51,7 @@ services:
       start_period: 20s
 
   backend:
-    image: ${BACKEND_IMAGE:-ghcr.io/DDD134-alt/mini-rag-deploy-backend:release}
+    image: ${BACKEND_IMAGE:-ghcr.io/ddd134-alt/mini-rag-deploy-backend:release}
     restart: unless-stopped
     depends_on:
       mysql:
@@ -79,7 +79,7 @@ services:
       start_period: 90s
 
   frontend:
-    image: ${FRONTEND_IMAGE:-ghcr.io/DDD134-alt/mini-rag-deploy-frontend:release}
+    image: ${FRONTEND_IMAGE:-ghcr.io/ddd134-alt/mini-rag-deploy-frontend:release}
     restart: unless-stopped
     depends_on:
       backend:
