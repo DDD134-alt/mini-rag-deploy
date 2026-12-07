@@ -4,6 +4,7 @@ from langchain_core.output_parsers import StrOutputParser  # LLM이 반환한 �
 from langchain_core.prompts import ChatPromptTemplate      # LLM에게 전달할 질문과 지시문을 정해진 형식으로 구성
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from settings import Settings
+from datetime import datetime, timezone
 
 @dataclass
 class Chunk:
@@ -12,6 +13,8 @@ class Chunk:
     author: str
     text: str
     score: float = 0.0
+    page: int = 0               # [10장] 첨부 PDF 쪽 번호 (본문 청크는 0)
+    file_name: str = ""         # [10장] 첨부 파일 이름
 
 # ───────────────────────── 공통 도우미 ─────────────────────────
 def make_splitter(settings: Settings) -> RecursiveCharacterTextSplitter:
@@ -30,16 +33,41 @@ def chunk_texts(splitter: RecursiveCharacterTextSplitter, title: str, content: s
         pieces = [""]
     return [f"제목: {title}\n{p}".strip() for p in pieces]
 
+# chunk_texts() 아래에 추가
+def chunk_pages(splitter: RecursiveCharacterTextSplitter, title: str, file_name: str,
+                pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """[10장] 첨부 PDF 를 쪽마다 나눠 청크로. 쪽 번호를 지키려고 쪽을 넘겨 합치지 않음."""
+    out = []
+    for page, text in pages:
+        for piece in splitter.split_text(text):
+            out.append((page, f"제목: {title} (첨부 {file_name} {page}쪽)\n{piece}"))
+    return out
+
+
+def all_chunks(splitter, board_id, title, author, content, file_name="", pages=None) -> list[Chunk]:
+    """[10장] 본문 청크 + 첨부 PDF 청크 (두 엔진이 같이 씀)"""
+    chunks = [Chunk(board_id, title, author, t) for t in chunk_texts(splitter, title, content)]
+    if pages:
+        chunks += [Chunk(board_id, title, author, t, page=p, file_name=file_name)
+                   for p, t in chunk_pages(splitter, title, file_name, pages)]
+    return chunks
+
+
+def source_label(c: Chunk) -> str:
+    """[10장] 근거 표시: 첨부 청크면 ' (첨부 a.pdf 3쪽)'"""
+    return f" (첨부 {c.file_name} {c.page}쪽)" if c.page else ""
+
+
+# format_context: LLM 에게 주는 근거에도 파일·쪽 표시
+def format_context(chunks: list[Chunk]) -> str:
+    return "\n\n".join(
+        f"[#{c.board_id}] {c.title}{source_label(c)} (작성자: {c.author})\n{body_of(c.text)}" for c in chunks)
+
 
 def body_of(text: str) -> str:
     """청크 앞의 '제목:' 줄을 뗀 본문 (출처 미리보기용)."""
     lines = text.split("\n", 1)
     return lines[1].strip() if len(lines) > 1 and lines[0].startswith("제목:") else text.strip()
-
-
-def format_context(chunks: list[Chunk]) -> str:
-    """프롬프트에 넣을 근거 목록. LLM 이 [#글번호]로 인용할 수 있게 번호를 붙임."""
-    return "\n\n".join(f"[#{c.board_id}] {c.title} (작성자: {c.author})\n{body_of(c.text)}" for c in chunks)
 
 
 def bigrams(text: str) -> set[str]:
@@ -81,10 +109,17 @@ class StubEngine:
         self.min_score = settings.stub_min_score
         self.store: dict[int, list[Chunk]] = {}     # board_id → 청크들 (재시작하면 사라짐)
 
-    def index(self, board_id, title, content, author, email):
-        texts = chunk_texts(self.splitter, title, content)
-        self.store[board_id] = [Chunk(board_id, title, author, t) for t in texts]   # 수정 시 통째로 교체
-        return len(texts)
+    def index(self, board_id, title, content, author, email, file_name="", pages=None):
+        # [10장] 첨부 PDF 가 있으면 본문 청크 + 쪽별 청크
+        chunks = all_chunks(self.splitter, board_id, title, author, content, file_name, pages)
+        self.store[board_id] = chunks   # 수정 시 통째로 교체
+        return len(chunks)
+
+        # search() 안: 새 Chunk 를 만들지 않고 점수만 바꾼 복사본 → page·file_name(그리고 이후 차시에 늘어날 필드)이 그대로 따라감
+        scored.append(replace(c, score=round(score, 3)))
+
+        # generate(): 스텁 답변에도 출처 표시
+        return f"'{best.title}'{source_label(best)} 글에 따르면: {body} [#{best.board_id}]"
 
     def delete(self, board_id):
         return len(self.store.pop(board_id, []))
@@ -154,15 +189,23 @@ class AtlasEngine:
         self.answer_chain = ANSWER_PROMPT | llm | StrOutputParser()      # 질문과 검색된 자료를 이용해 답변을 생성하는 체인
         self.rewrite_chain = REWRITE_PROMPT | llm | StrOutputParser()    # 질문을 LLM을 이용해 다시 작성하는 체인
 
-    def index(self, board_id, title, content, author, email):
-        self.collection.delete_many({"boardId": board_id})  # 수정 시 이전 청크 교체
-        texts = chunk_texts(self.splitter, title, content)
+    # AtlasEngine — index 교체 ("9차시 전 점검" ⑦의 '새 청크 먼저 넣고 예전 청크 삭제' 순서 포함)
+    def index(self, board_id, title, content, author, email, file_name="", pages=None):
+        chunks = all_chunks(self.splitter, board_id, title, author, content, file_name, pages)
+        version = datetime.now(timezone.utc).isoformat()   # 이번 색인 묶음 표시
         metadatas = [
-            {"boardId": board_id, "title": title, "author": author, "owner": email, "chunkNo": i}
-            for i in range(len(texts))
+            {"boardId": board_id, "title": title, "author": author, "owner": email, "chunkNo": i,
+             "page": c.page, "fileName": c.file_name, "version": version}   # [10장] page, fileName
+            for i, c in enumerate(chunks)
         ]
-        self.store.add_texts(texts, metadatas=metadatas)
-        return len(texts)
+        self.store.add_texts([c.text for c in chunks], metadatas=metadatas)   # ① 새 청크 먼저
+        self.collection.delete_many({"boardId": board_id, "version": {"$ne": version}})   # ② 성공하면 예전 청크 삭제
+        return len(chunks)
+
+        # search() 의 Chunk(...) 에 두 줄 추가
+        score=round(float(score), 3),
+        page=int(doc.metadata.get("page", 0)),          # [10장]
+        file_name=doc.metadata.get("fileName", ""),     # [10장]
 
     def delete(self, board_id):
         return self.collection.delete_many({"boardId": board_id}).deleted_count
@@ -194,4 +237,3 @@ def create_engine(settings: Settings):
     if settings.rag_engine == "atlas":
         return AtlasEngine(settings)
     return StubEngine(settings)
-
